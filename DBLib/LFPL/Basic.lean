@@ -11,6 +11,7 @@ public import Mathlib.Order.FixedPoints
 public import Mathlib.Order.Iterate
 public import Mathlib.Order.OrderIsoNat
 public import Mathlib.Order.Preorder.Finite
+import Mathlib.Data.Finset.Piecewise
 
 /-!
 Simultaneous least fixed points over relations valued in an ordered type. A relation is a map
@@ -46,13 +47,13 @@ namespace LFPL
 abbrev Relation (κ : Type _) (α : Type _) : Type _ := κ → α
 
 /-- An operation combining `N` relations into one. It may read its arguments at any point. -/
-abbrev Operator (N : Nat) (κ : Type _) (α : Type _) : Type _ :=
+abbrev Operator (N : ℕ) (κ : Type _) (α : Type _) : Type _ :=
   (Fin N → Relation κ α) → Relation κ α
 
 namespace Operator
 
 /-- The operator is monotone for the pointwise order on relations. -/
-class Monotone {N : Nat} {κ : Type _} {α : Type _} [Preorder α]
+class Monotone {N : ℕ} {κ : Type _} {α : Type _} [Preorder α]
     (op : Operator N κ α) : Prop where
   /-- Enlarging the arguments never shrinks the result. -/
   monotone : _root_.Monotone op
@@ -61,6 +62,28 @@ class Monotone {N : Nat} {κ : Type _} {α : Type _} [Preorder α]
 theorem monotone [Preorder α] (op : Operator N κ α) [op.Monotone] :
     _root_.Monotone op :=
   Operator.Monotone.monotone
+
+/-- The operator is monotone in argument `n` when the other arguments are held fixed. -/
+def MonotoneAt {N : ℕ} {κ : Type _} {α : Type _} [Preorder α]
+    (op : Operator N κ α) (n : Fin N) : Prop :=
+  ∀ {Xs : Fin N → Relation κ α} {Y : Relation κ α}, Xs n ≤ Y → op Xs ≤ op (Function.update Xs n Y)
+
+/-- Raising the arguments in `s` from `Xs` to `Ys` never shrinks the result. -/
+private lemma le_apply_piecewise [Preorder α] {op : Operator N κ α}
+    (hMono : ∀ n, op.MonotoneAt n) {Xs Ys : Fin N → Relation κ α} (hle : Xs ≤ Ys)
+    (s : Finset (Fin N)) : op Xs ≤ op (s.piecewise Ys Xs) :=
+  -- Replace the arguments one position at a time.
+  s.induction_on (le_of_eq rfl) fun n s hn ih ↦
+    have h : s.piecewise Ys Xs n ≤ Ys n :=
+      (Finset.piecewise_eq_of_notMem s Ys Xs hn).trans_le (hle n)
+    have grow : op (s.piecewise Ys Xs) ≤ op ((insert n s).piecewise Ys Xs) :=
+      Finset.piecewise_insert s Ys Xs n ▸ hMono n h
+    ih.trans grow
+
+/-- An operator that is monotone in every argument is monotone. -/
+theorem monotoneAtAll [Preorder α] {op : Operator N κ α} (hMono : ∀ n, op.MonotoneAt n) :
+    op.Monotone where
+  monotone Xs Ys hle := Finset.piecewise_univ Ys Xs ▸ le_apply_piecewise hMono hle Finset.univ
 
 /-- The operator with no arguments that always returns `X`. -/
 def const (X : Relation κ α) : Operator 0 κ α := fun _ ↦ X
