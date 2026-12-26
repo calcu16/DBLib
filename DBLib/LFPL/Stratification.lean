@@ -29,6 +29,7 @@ Key declarations:
 * `LFPL.Stratification.isStratumLeast_glue`
 * `LFPL.Stratification.model`, `LFPL.Stratification.isStratumLeast_model` and
   `LFPL.Stratification.model_eq_of_isLeast`
+* `LFPL.Stratification.iterateModel` and `LFPL.Stratification.iterateModel_eq_model`
 -/
 
 @[expose] public section
@@ -55,34 +56,34 @@ theorem eval_congr {φ : Formula Rel κ α} {env env' : Environment Rel κ α}
   | op func args ih =>
     exact congrArg func (funext fun n ↦ ih n fun X hX ↦ h X (Set.mem_iUnion.2 ⟨n, hX⟩))
 
-open Classical in
 /-- Keep the variables satisfying `p` and replace each other variable `X` by the constant
 `outer X`. -/
-noncomputable def restrict (p : Rel → Prop) (outer : Environment Rel κ α) :
+def restrict (p : Rel → Prop) [DecidablePred p] (outer : Environment Rel κ α) :
     Formula Rel κ α → Formula {X // p X} κ α
 | .var X => if h : p X then .var ⟨X, h⟩ else const (outer X)
 | .op func args => .op func fun n ↦ restrict p outer (args n)
 
 end Formula
 
-open Classical in
 /-- The environment reading `env` on the variables satisfying `p` and `outer` on the others. -/
-noncomputable def Environment.extend {p : Rel → Prop} (env : Environment {X // p X} κ α)
+def Environment.extend {p : Rel → Prop} [DecidablePred p] (env : Environment {X // p X} κ α)
     (outer : Environment Rel κ α) : Environment Rel κ α :=
   fun X ↦ if h : p X then env ⟨X, h⟩ else outer X
 
 /-- On a variable satisfying `p`, the extended environment reads `env`. -/
-theorem Environment.extend_of_pos {p : Rel → Prop} (env : Environment {X // p X} κ α)
+theorem Environment.extend_of_pos {p : Rel → Prop} [DecidablePred p]
+    (env : Environment {X // p X} κ α)
     (outer : Environment Rel κ α) {X : Rel} (h : p X) : env.extend outer X = env ⟨X, h⟩ :=
   dite_eq_left h
 
 /-- On a variable not satisfying `p`, the extended environment reads `outer`. -/
-theorem Environment.extend_of_neg {p : Rel → Prop} (env : Environment {X // p X} κ α)
+theorem Environment.extend_of_neg {p : Rel → Prop} [DecidablePred p]
+    (env : Environment {X // p X} κ α)
     (outer : Environment Rel κ α) {X : Rel} (h : ¬p X) : env.extend outer X = outer X :=
   dite_eq_right h
 
 /-- A restricted formula is the original one evaluated in the extended environment. -/
-theorem Formula.eval_restrict (p : Rel → Prop) (outer : Environment Rel κ α)
+theorem Formula.eval_restrict (p : Rel → Prop) [DecidablePred p] (outer : Environment Rel κ α)
     (env : Environment {X // p X} κ α) (φ : Formula Rel κ α) :
     (φ.restrict p outer).eval env = φ.eval (env.extend outer) := by
   induction φ with
@@ -96,14 +97,14 @@ namespace System
 
 /-- The system defining only the variables satisfying `p`, with each other variable `X` held at
 `outer X`. -/
-noncomputable def restrict (Φ : System Rel κ α) (p : Rel → Prop)
+def restrict (Φ : System Rel κ α) (p : Rel → Prop) [DecidablePred p]
     (outer : Environment Rel κ α) : System {X // p X} κ α :=
   fun X ↦ (Φ X).restrict p outer
 
 /-- The immediate consequence operator of a restricted system evaluates the original formulas in
 the extended environment. -/
-theorem ico_restrict (Φ : System Rel κ α) (p : Rel → Prop) (outer : Environment Rel κ α)
-    (env : Environment {X // p X} κ α) (X : {X // p X}) :
+theorem ico_restrict (Φ : System Rel κ α) (p : Rel → Prop) [DecidablePred p]
+    (outer : Environment Rel κ α) (env : Environment {X // p X} κ α) (X : {X // p X}) :
     (Φ.restrict p outer).ico env X = (Φ X).eval (env.extend outer) :=
   Formula.eval_restrict ..
 
@@ -133,19 +134,41 @@ namespace Stratification
 def validFor [LE Strata] (s : Stratification Rel Strata) (Φ : System Rel κ α) : Prop :=
   ∀ X Y, X ∈ (Φ Y).vars → s X ≤ s Y
 
-variable [PartialOrder Strata] [CompleteLattice α]
-variable {s : Stratification Rel Strata} {Φ : System Rel κ α}
-
-open Classical in
 /-- Combine values for the strata below `k` with values for the stratum `k`. -/
-noncomputable def glue {k : Strata} (low : Environment {X // s X < k} κ α)
-    (top : Environment {X // s X = k} κ α) : Environment {X // s X ≤ k} κ α :=
+def glue [PartialOrder Strata] [DecidableLT Strata] {s : Stratification Rel Strata} {k : Strata}
+    (low : Environment {X // s X < k} κ α) (top : Environment {X // s X = k} κ α) :
+    Environment {X // s X ≤ k} κ α :=
   fun X ↦ if h : s X.val < k then low ⟨X.val, h⟩ else top ⟨X.val, X.property.eq_of_not_lt h⟩
+
+variable [PartialOrder Strata] [DecidableEq Strata] [DecidableLT Strata]
+
+section Computation
+
+variable [WellFoundedLT Strata] [PartialOrder α] [OrderBot α] [DecidableEq α] [Finite α]
+variable [Fintype Rel] [Fintype κ]
+
+/-- The values of the stratum `k`, computed by iteration over the values of the lower strata. -/
+private def iterateStratum (s : Stratification Rel Strata) (Φ : System Rel κ α)
+    [∀ k outer, (Φ.restrict (s · = k) outer).Monotone] :
+    (k : Strata) → Environment {X // s X = k} κ α :=
+  wellFounded_lt.fix fun k lower ↦
+    (Φ.restrict (s · = k) fun Z ↦ if h : s Z < k then lower (s Z) h ⟨Z, rfl⟩ else ⊥).iterateLfp
+
+/-- Compute the stratified model by iterating each stratum from `⊥`, in order. It agrees with
+`model` by `iterateModel_eq_model`. -/
+@[no_expose] def iterateModel (s : Stratification Rel Strata) (Φ : System Rel κ α)
+    [∀ k outer, (Φ.restrict (s · = k) outer).Monotone] : Environment Rel κ α :=
+  fun X ↦ iterateStratum s Φ (s X) ⟨X, rfl⟩
+
+end Computation
+
+variable [CompleteLattice α]
+variable {s : Stratification Rel Strata} {Φ : System Rel κ α}
 
 /-- If the strata below `k` have a stratum-least fixed point `low` and the stratum `k` is
 monotone over it, then gluing `low` to the least fixed point of the stratum gives the
 stratum-least fixed point of the strata up to `k`. -/
-theorem isStratumLeast_glue (valid : s.validFor Φ) {k : Strata}
+theorem isStratumLeast_glue [DecidableLE Strata] (valid : s.validFor Φ) {k : Strata}
     {low : Environment {X // s X < k} κ α}
     (hlow : (Φ.restrict (s · < k) ⊥).IsStratumLeast (fun X ↦ s X.val) low)
     [(Φ.restrict (s · = k) (low.extend ⊥)).Monotone] :
@@ -210,7 +233,6 @@ section Model
 variable [WellFoundedLT Strata]
 variable [∀ k outer, (Φ.restrict (s · = k) outer).Monotone]
 
-open Classical in
 /-- The values of the stratum `k` in the stratified model, computed from the lower strata. -/
 private noncomputable def stratumModel (s : Stratification Rel Strata) (Φ : System Rel κ α)
     [∀ k outer, (Φ.restrict (s · = k) outer).Monotone] :
@@ -224,7 +246,6 @@ values of the lower ones. -/
     [∀ k outer, (Φ.restrict (s · = k) outer).Monotone] : Environment Rel κ α :=
   fun X ↦ stratumModel s Φ (s X) ⟨X, rfl⟩
 
-open Classical in
 /-- On stratum `k` the model is the least fixed point of that stratum, over the model of the
 lower strata. -/
 theorem model_eq_lfp_stratum {k : Strata} {X : Rel} (hX : s X = k) :
@@ -287,6 +308,21 @@ theorem model_eq_of_isLeast (valid : s.validFor Φ) {m : Environment Rel κ α}
 theorem model_eq_lfp (valid : s.validFor Φ) [Φ.Monotone] : model s Φ = Φ.lfp :=
   model_eq_of_isLeast valid
     ⟨System.isFixedPt_lfp Φ, fun _ he ↦ OrderHom.lfp_le_fixed ⟨_, Φ.monotone⟩ he⟩
+
+/-- The computed model is the stratified model. -/
+theorem iterateModel_eq_model [Fintype Rel] [Fintype κ] [DecidableEq α] [Finite α] :
+    iterateModel s Φ = model s Φ := by
+  have same (k : Strata) : iterateStratum s Φ k = stratumModel s Φ k := by
+    induction k using WellFoundedLT.induction with
+    | _ k ih =>
+      unfold iterateStratum stratumModel
+      rw [WellFounded.fix_eq, WellFounded.fix_eq, System.iterateLfp_eq_lfp]
+      congr 2
+      funext Z
+      split
+      next h => exact congrFun (ih (s Z) h) ⟨Z, rfl⟩
+      next => rfl
+  exact funext fun X ↦ congrFun (same (s X)) ⟨X, rfl⟩
 
 end Model
 
