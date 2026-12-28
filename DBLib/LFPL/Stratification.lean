@@ -49,12 +49,13 @@ def vars : Formula Rel κ α → Set Rel
 | .op _ args => ⋃ n, (args n).vars
 
 /-- The value of a formula depends only on the variables occurring in it. -/
-theorem eval_congr {φ : Formula Rel κ α} {env env' : Environment Rel κ α}
-    (h : ∀ X ∈ φ.vars, env X = env' X) : φ.eval env = φ.eval env' := by
-  induction φ with
-  | var X => exact h X rfl
-  | op func args ih =>
-    exact congrArg func (funext fun n ↦ ih n fun X hX ↦ h X (Set.mem_iUnion.2 ⟨n, hX⟩))
+theorem eval_congr {env env' : Environment Rel κ α} :
+    {φ : Formula Rel κ α} → (h : ∀ X ∈ φ.vars, env X = env' X) → φ.eval env = φ.eval env'
+| .var _, h => h _ rfl
+| .op _ _, h =>
+  congrArg _ (funext fun _ ↦
+    eval_congr fun _ hX ↦
+      h _ (Set.mem_iUnion.2 ⟨_, hX⟩))
 
 /-- Keep the variables satisfying `p` and replace each other variable `X` by the constant
 `outer X`. -/
@@ -84,14 +85,10 @@ theorem Environment.extend_of_neg {p : Rel → Prop} [DecidablePred p]
 
 /-- A restricted formula is the original one evaluated in the extended environment. -/
 theorem Formula.eval_restrict (p : Rel → Prop) [DecidablePred p] (outer : Environment Rel κ α)
-    (env : Environment {X // p X} κ α) (φ : Formula Rel κ α) :
-    (φ.restrict p outer).eval env = φ.eval (env.extend outer) := by
-  induction φ with
-  | var X =>
-    by_cases h : p X
-    · simp [Formula.restrict, Formula.eval, Environment.extend, h]
-    · simp [Formula.restrict, Formula.eval, Formula.const, Operator.const, Environment.extend, h]
-  | op func args ih => exact congrArg func (funext ih)
+    (env : Environment {X // p X} κ α) :
+    (φ : Formula Rel κ α) → (φ.restrict p outer).eval env = φ.eval (env.extend outer)
+| .var _ => apply_dite (Formula.eval env) ..
+| .op _ _ => congrArg _ (funext fun _ ↦ eval_restrict ..)
 
 namespace System
 
@@ -112,19 +109,18 @@ theorem ico_restrict (Φ : System Rel κ α) (p : Rel → Prop) [DecidablePred p
 a variable, provided the two agree on all lower strata. -/
 def IsStratumLeast [Preorder α] [LT Strata] (Φ : System Rel κ α)
     (s : Stratification Rel Strata) (m : Environment Rel κ α) : Prop :=
-  Φ.ico m = m ∧ ∀ e, Φ.ico e = e → ∀ X, (∀ Z, s Z < s X → m Z = e Z) → m X ≤ e X
+  m ∈ Φ.fixedPoints ∧ ∀ e ∈ Φ.fixedPoints, ∀ X, (∀ Z, s Z < s X → m Z = e Z) → m X ≤ e X
 
 /-- There is at most one stratum-least fixed point over well-founded strata. -/
 theorem IsStratumLeast.unique [PartialOrder α] [LT Strata] [WellFoundedLT Strata]
     {Φ : System Rel κ α} {s : Stratification Rel Strata} {m m' : Environment Rel κ α}
-    (h : Φ.IsStratumLeast s m) (h' : Φ.IsStratumLeast s m') : m = m' := by
-  have agree (k : Strata) : ∀ X, s X = k → m X = m' X := by
-    induction k using WellFoundedLT.induction with
+    (h : Φ.IsStratumLeast s m) (h' : Φ.IsStratumLeast s m') : m = m' :=
+  have agree (X : Rel) : m X = m' X := by
+    induction hX : s X using WellFoundedLT.induction generalizing X with
     | _ k ih =>
-      intro X hX
-      have lower : ∀ Z, s Z < s X → m Z = m' Z := fun Z hZ ↦ ih (s Z) (hX ▸ hZ) Z rfl
-      exact le_antisymm (h.2 m' h'.1 X lower) (h'.2 m h.1 X fun Z hZ ↦ (lower Z hZ).symm)
-  exact funext fun X ↦ agree (s X) X rfl
+      have lower : ∀ Z, s Z < s X → m Z = m' Z := fun _ hZ ↦ ih (s _) (hX ▸ hZ) _ rfl
+      exact le_antisymm (h.2 m' h'.1 _ lower) (h'.2 m h.1 _ fun _ hZ ↦ (lower _ hZ).symm)
+  funext agree
 
 end System
 
@@ -160,10 +156,72 @@ private def iterateStratum (s : Stratification Rel Strata) (Φ : System Rel κ �
     [∀ k outer, (Φ.restrict (s · = k) outer).Monotone] : Environment Rel κ α :=
   fun X ↦ iterateStratum s Φ (s X) ⟨X, rfl⟩
 
+/-- The recursion equation for `iterateStratum`. -/
+private theorem iterateStratum_eq (s : Stratification Rel Strata) (Φ : System Rel κ α)
+    [∀ k outer, (Φ.restrict (s · = k) outer).Monotone] (k : Strata) :
+    iterateStratum s Φ k = (Φ.restrict (s · = k) fun Z ↦
+      if _ : s Z < k then iterateStratum s Φ (s Z) ⟨Z, rfl⟩ else ⊥).iterateLfp :=
+  WellFounded.fix_eq _ _ _
+
 end Computation
 
 variable [CompleteLattice α]
 variable {s : Stratification Rel Strata} {Φ : System Rel κ α}
+
+omit [DecidableEq Strata] [DecidableLT Strata] [CompleteLattice α] in
+/-- Restrictions of a valid system agree at `Y` when their environments agree up to its
+stratum. -/
+private theorem ico_restrict_congr (valid : s.validFor Φ) {p q : Rel → Prop} [DecidablePred p]
+    [DecidablePred q] {outer outer' : Environment Rel κ α} {env : Environment {X // p X} κ α}
+    {env' : Environment {X // q X} κ α} {Y : Rel} (hp : p Y) (hq : q Y)
+    (h : ∀ Z, s Z ≤ s Y → env.extend outer Z = env'.extend outer' Z) :
+    (Φ.restrict p outer).ico env ⟨Y, hp⟩ = (Φ.restrict q outer').ico env' ⟨Y, hq⟩ :=
+  (System.ico_restrict ..).trans <|
+    (Formula.eval_congr fun _ hZ ↦ h _ (valid _ _ hZ)).trans
+      (System.ico_restrict Φ q outer' env' ⟨_, hq⟩).symm
+
+/-- The values below `k` of an environment for the strata up to `k`. -/
+private def below {k : Strata} (e : Environment {X // s X ≤ k} κ α) :
+    Environment {X // s X < k} κ α :=
+  fun Z ↦ e ⟨Z.val, Z.property.le⟩
+
+/-- The values on stratum `k` of an environment for the strata up to `k`. -/
+private def level {k : Strata} (e : Environment {X // s X ≤ k} κ α) :
+    Environment {X // s X = k} κ α :=
+  fun Z ↦ e ⟨Z.val, Z.property.le⟩
+
+/-- A fixed point up to stratum `k` is a fixed point below `k` together with a fixed point of
+stratum `k` over it. -/
+private theorem mem_fixedPoints_iff [DecidableLE Strata] (valid : s.validFor Φ) {k : Strata}
+    (e : Environment {X // s X ≤ k} κ α) :
+    e ∈ (Φ.restrict (s · ≤ k) ⊥).fixedPoints ↔
+      below e ∈ (Φ.restrict (s · < k) ⊥).fixedPoints ∧
+        level e ∈ (Φ.restrict (s · = k) ((below e).extend ⊥)).fixedPoints :=
+  have low (Y : {X // s X < k}) : (Φ.restrict (s · < k) ⊥).ico (below e) Y =
+      (Φ.restrict (s · ≤ k) ⊥).ico e ⟨Y.val, Y.property.le⟩ :=
+    ico_restrict_congr valid _ _ fun Z hZ ↦
+      have hZk : s Z < k := hZ.trans_lt Y.property
+      Environment.extend_of_pos (p := (s · < k)) _ _ hZk ▸
+      Environment.extend_of_pos (p := (s · ≤ k)) _ _ hZk.le ▸
+      rfl
+  have top (Y : {X // s X = k}) :
+      (Φ.restrict (s · = k) ((below e).extend ⊥)).ico (level e) Y =
+        (Φ.restrict (s · ≤ k) ⊥).ico e ⟨Y.val, Y.property.le⟩ :=
+    ico_restrict_congr valid _ _ fun Z hZ ↦
+      have hZk : s Z ≤ k := hZ.trans_eq Y.property
+      Environment.extend_of_pos (p := (s · ≤ k)) _ _ hZk ▸
+      match hZk.lt_or_eq with
+      | .inl h =>
+        Environment.extend_of_neg (p := (s · = k)) _ _ h.ne ▸
+        Environment.extend_of_pos (p := (s · < k)) _ _ h ▸
+        rfl
+      | .inr h =>
+        Environment.extend_of_pos (p := (s · = k)) _ _ h ▸ rfl
+  ⟨fun he ↦ ⟨funext fun _ ↦ (low _).trans (congrFun he _),
+    funext fun _ ↦ (top _).trans (congrFun he _)⟩, fun ⟨hl, ht⟩ ↦ funext fun ⟨_, hX⟩ ↦
+      match  hX.lt_or_eq with
+      | .inl h => (low ⟨_, h⟩).symm.trans (congrFun hl _)
+      | .inr h => (top ⟨_, h⟩).symm.trans (congrFun ht _)⟩
 
 /-- If the strata below `k` have a stratum-least fixed point `low` and the stratum `k` is
 monotone over it, then gluing `low` to the least fixed point of the stratum gives the
@@ -173,60 +231,25 @@ theorem isStratumLeast_glue [DecidableLE Strata] (valid : s.validFor Φ) {k : St
     (hlow : (Φ.restrict (s · < k) ⊥).IsStratumLeast (fun X ↦ s X.val) low)
     [(Φ.restrict (s · = k) (low.extend ⊥)).Monotone] :
     (Φ.restrict (s · ≤ k) ⊥).IsStratumLeast (fun X ↦ s X.val)
-      (glue low (Φ.restrict (s · = k) (low.extend ⊥)).lfp) := by
-  set top := (Φ.restrict (s · = k) (low.extend ⊥)).lfp with htop
-  have gLow (Z : Rel) (hZ : s Z < k) : glue low top ⟨Z, hZ.le⟩ = low ⟨Z, hZ⟩ := dite_eq_left hZ
-  have gTop (Z : Rel) (hZ : s Z = k) : glue low top ⟨Z, hZ.le⟩ = top ⟨Z, hZ⟩ :=
-    dite_eq_right hZ.not_lt
-  refine ⟨funext fun ⟨X, hX⟩ ↦ ?_, fun e he ⟨X, hX⟩ agree ↦ ?_⟩
-  · rw [System.ico_restrict]
-    rcases hX.lt_or_eq with hlt | heq
-    · rw [gLow X hlt, ← congrFun hlow.1 ⟨X, hlt⟩, System.ico_restrict]
-      refine Formula.eval_congr fun Z hZ ↦ ?_
-      have hZk : s Z < k := (valid Z X hZ).trans_lt hlt
-      rw [Environment.extend_of_pos (p := (s · ≤ k)) _ _ hZk.le,
-        Environment.extend_of_pos (p := (s · < k)) _ _ hZk, gLow Z hZk]
-    · rw [gTop X heq, htop,
-        ← congrFun (System.isFixedPt_lfp (Φ.restrict (s · = k) (low.extend ⊥))) ⟨X, heq⟩,
-        System.ico_restrict, ← htop]
-      refine Formula.eval_congr fun Z hZ ↦ ?_
-      have hZk : s Z ≤ k := heq ▸ valid Z X hZ
-      rw [Environment.extend_of_pos (p := (s · ≤ k)) _ _ hZk]
-      rcases hZk.lt_or_eq with h | h
-      · rw [gLow Z h, Environment.extend_of_neg (p := (s · = k)) _ _ h.ne,
-          Environment.extend_of_pos (p := (s · < k)) _ _ h]
-      · rw [gTop Z h, Environment.extend_of_pos (p := (s · = k)) _ _ h]
-  · -- The values of `e` below `k` solve the lower system.
-    have eLow : (Φ.restrict (s · < k) ⊥).ico (fun Z ↦ e ⟨Z.val, Z.property.le⟩) =
-        fun Z ↦ e ⟨Z.val, Z.property.le⟩ := by
-      funext ⟨Y, hY⟩
-      rw [System.ico_restrict, ← congrFun he ⟨Y, hY.le⟩, System.ico_restrict]
-      refine Formula.eval_congr fun Z hZ ↦ ?_
-      have hZk : s Z < k := (valid Z Y hZ).trans_lt hY
-      rw [Environment.extend_of_pos (p := (s · < k)) _ _ hZk,
-        Environment.extend_of_pos (p := (s · ≤ k)) _ _ hZk.le]
-    rcases hX.lt_or_eq with hlt | heq
-    · rw [gLow X hlt]
-      refine hlow.2 _ eLow ⟨X, hlt⟩ fun ⟨Z, hZk⟩ hZ ↦ ?_
-      exact (gLow Z hZk).symm.trans (agree ⟨Z, hZk.le⟩ hZ)
-    · rw [gTop X heq]
+      (glue low (Φ.restrict (s · = k) (low.extend ⊥)).lfp) :=
+  let top := (Φ.restrict (s · = k) (low.extend ⊥)).lfp
+  have hBelow : below (glue low top) = low := funext fun Z ↦ dite_eq_left Z.property
+  have hLevel : level (glue low top) = top := funext fun Z ↦ dite_eq_right Z.property.not_lt
+  have fixed : glue low top ∈ (Φ.restrict (s · ≤ k) ⊥).fixedPoints :=
+    (mem_fixedPoints_iff valid _).2 <|
+      hBelow.symm ▸ hLevel.symm ▸ ⟨hlow.1, System.isFixedPt_lfp _⟩
+  ⟨fixed, fun e he ⟨X, hX⟩ agree ↦
+    have ⟨eLow, eTop⟩ := (mem_fixedPoints_iff valid e).1 he
+    match hX.lt_or_eq with
+    | .inl hlt =>
+      (congrFun hBelow ⟨_, hlt⟩).trans_le <| hlow.2 _ eLow ⟨_, hlt⟩ fun Z hZ ↦
+        (congrFun hBelow _).symm.trans (agree ⟨Z.val, Z.property.le⟩ hZ)
+    | .inr heq =>
       -- `e` agrees with `low` below `k`, so its values on stratum `k` solve the same system.
-      have same (Z : Rel) (hZ : s Z < k) : low ⟨Z, hZ⟩ = e ⟨Z, hZ.le⟩ :=
-        (gLow Z hZ).symm.trans (agree ⟨Z, hZ.le⟩ (heq ▸ hZ))
-      have eTop : (Φ.restrict (s · = k) (low.extend ⊥)).ico (fun Z ↦ e ⟨Z.val, Z.property.le⟩) =
-          fun Z ↦ e ⟨Z.val, Z.property.le⟩ := by
-        funext ⟨Y, hY⟩
-        rw [System.ico_restrict, ← congrFun he ⟨Y, hY.le⟩, System.ico_restrict]
-        refine Formula.eval_congr fun Z hZ ↦ ?_
-        have hZk : s Z ≤ k := hY ▸ valid Z Y hZ
-        rw [Environment.extend_of_pos (p := (s · ≤ k)) _ _ hZk]
-        rcases hZk.lt_or_eq with h | h
-        · rw [Environment.extend_of_neg (p := (s · = k)) _ _ h.ne,
-            Environment.extend_of_pos (p := (s · < k)) _ _ h, same Z h]
-        · rw [Environment.extend_of_pos (p := (s · = k)) _ _ h]
-      have le : (Φ.restrict (s · = k) (low.extend ⊥)).lfp ≤ fun Z ↦ e ⟨Z.val, Z.property.le⟩ :=
-        OrderHom.lfp_le_fixed ⟨_, System.monotone _⟩ eTop
-      exact le ⟨X, heq⟩
+      have same : below e = low := funext fun Z ↦
+        (agree ⟨Z.val, Z.property.le⟩ (heq ▸ Z.property)).symm.trans (congrFun hBelow _)
+      have le : top ≤ level e := System.lfp_le_of_mem (same ▸ eTop)
+      (congrFun hLevel ⟨X, heq⟩).trans_le (le ⟨X, heq⟩)⟩
 
 section Model
 
@@ -244,85 +267,82 @@ private noncomputable def stratumModel (s : Stratification Rel Strata) (Φ : Sys
 values of the lower ones. -/
 @[no_expose] noncomputable def model (s : Stratification Rel Strata) (Φ : System Rel κ α)
     [∀ k outer, (Φ.restrict (s · = k) outer).Monotone] : Environment Rel κ α :=
-  fun X ↦ stratumModel s Φ (s X) ⟨X, rfl⟩
+  fun X ↦ stratumModel _ Φ (s X) ⟨_, rfl⟩
+
+/-- The recursion equation for `stratumModel`. -/
+private theorem stratumModel_eq (k : Strata) :
+    stratumModel s Φ k = (Φ.restrict (s · = k) fun Z ↦
+      if _ : s Z < k then stratumModel s Φ (s Z) ⟨Z, rfl⟩ else ⊥).lfp :=
+  WellFounded.fix_eq _ _ _
 
 /-- On stratum `k` the model is the least fixed point of that stratum, over the model of the
 lower strata. -/
 theorem model_eq_lfp_stratum {k : Strata} {X : Rel} (hX : s X = k) :
     model s Φ X = (Φ.restrict (s · = k)
-      (Environment.extend (p := (s · < k)) (fun Z ↦ model s Φ Z.val) ⊥)).lfp ⟨X, hX⟩ := by
-  subst hX
-  unfold model stratumModel
-  rw [WellFounded.fix_eq]
-  rfl
+      (Environment.extend (p := (s · < k)) (fun Z ↦ model s Φ Z.val) ⊥)).lfp ⟨X, hX⟩ :=
+  hX ▸ congrFun (stratumModel_eq (s X)) _
+
+omit [DecidableLT Strata] [WellFoundedLT Strata] [CompleteLattice α]
+    [∀ k outer, (Φ.restrict (s · = k) outer).Monotone] in
+/-- Over lower values taken from `e`, `e` solves stratum `k` exactly when it solves each formula
+of that stratum. -/
+private theorem mem_fixedPoints_level_iff (valid : s.validFor Φ) {k : Strata}
+    {outer e : Environment Rel κ α} (lower : ∀ Z, s Z < k → outer Z = e Z) :
+    (fun Z : {Z // s Z = k} ↦ e Z.val) ∈ (Φ.restrict (s · = k) outer).fixedPoints ↔
+      ∀ Y, s Y = k → (Φ Y).eval e = e Y :=
+  have ico (Y : Rel) (hY : s Y = k) :
+      (Φ.restrict (s · = k) outer).ico (fun Z ↦ e Z.val) ⟨Y, hY⟩ = (Φ Y).eval e :=
+    (System.ico_restrict ..).trans <| Formula.eval_congr fun _ hZ ↦
+      match ((valid _ _ hZ).trans_eq hY).lt_or_eq with
+      | .inl h => (Environment.extend_of_neg (p := (s · = k)) _ _ h.ne).trans (lower _ h)
+      | .inr h => Environment.extend_of_pos (p := (s · = k)) _ _ h
+  ⟨fun fixed _ hY ↦ (ico _ _).symm.trans (congrFun fixed ⟨_, hY⟩),
+    fun solves ↦ funext fun ⟨_, hY⟩ ↦ (ico _ _).trans (solves _ hY)⟩
 
 /-- The stratified model is the stratum-least fixed point of the system. -/
-theorem isStratumLeast_model (valid : s.validFor Φ) : Φ.IsStratumLeast s (model s Φ) := by
+theorem isStratumLeast_model (valid : s.validFor Φ) : Φ.IsStratumLeast s (model s Φ) :=
   let outer (k : Strata) : Environment Rel κ α :=
     Environment.extend (p := (s · < k)) (fun Z ↦ model s Φ Z.val) ⊥
-  -- A formula of stratum `k` reads stratum `k` and the lower strata of the model.
-  have split (k : Strata) (Y : Rel) (hY : s Y = k) (e : Environment Rel κ α)
-      (same : ∀ Z, s Z < k → model s Φ Z = e Z) :
-      (Φ.restrict (s · = k) (outer k)).ico (fun Z ↦ e Z.val) ⟨Y, hY⟩ = (Φ Y).eval e := by
-    subst hY
-    rw [System.ico_restrict]
-    refine Formula.eval_congr fun Z hZ ↦ ?_
-    rcases (valid Z Y hZ).lt_or_eq with h | h
-    · rw [Environment.extend_of_neg (p := (s · = s Y)) _ _ h.ne]
-      simp only [outer]
-      rw [Environment.extend_of_pos (p := (s · < s Y)) _ _ h, same Z h]
-    · rw [Environment.extend_of_pos (p := (s · = s Y)) _ _ h]
-  refine ⟨funext fun X ↦ ?_, fun e he X same ↦ ?_⟩
-  · have values : (fun Z : {Z // s Z = s X} ↦ model s Φ Z.val) =
-        (Φ.restrict (s · = s X) (outer (s X))).lfp :=
-      funext fun Z ↦ model_eq_lfp_stratum Z.property
-    calc Φ.ico (model s Φ) X
-        = (Φ.restrict (s · = s X) (outer (s X))).ico (fun Z ↦ model s Φ Z.val) ⟨X, rfl⟩ :=
-          (split _ X rfl _ fun _ _ ↦ rfl).symm
-      _ = model s Φ X := by
-          rw [values, (System.isFixedPt_lfp _).eq]
-          exact (model_eq_lfp_stratum rfl).symm
-  · have fixed : (Φ.restrict (s · = s X) (outer (s X))).ico (fun Z ↦ e Z.val) =
-        fun Z ↦ e Z.val := by
-      funext ⟨Y, hY⟩
-      exact (split _ Y hY e same).trans (congrFun he Y)
-    rw [model_eq_lfp_stratum rfl]
-    have le : (Φ.restrict (s · = s X) (outer (s X))).lfp ≤ fun Z ↦ e Z.val :=
-      OrderHom.lfp_le_fixed ⟨_, System.monotone _⟩ fixed
-    exact le ⟨X, rfl⟩
+  have lower (k : Strata) (Z : Rel) (h : s Z < k) : outer k Z = model s Φ Z :=
+    Environment.extend_of_pos (p := (s · < k)) _ _ h
+  have level (k : Strata) :
+      (Φ.restrict (s · = k) (outer k)).lfp = fun Z ↦ model s Φ Z.val :=
+    funext fun Z ↦ (model_eq_lfp_stratum Z.property).symm
+  ⟨funext fun _ ↦
+    (mem_fixedPoints_level_iff valid (lower (s _))).1
+      (level (s _) ▸ System.isFixedPt_lfp _) _ rfl,
+  fun e he _ same ↦
+    have fixed := (mem_fixedPoints_level_iff (e := e) valid fun _ h ↦
+      (lower (s _) _ h).trans (same _ h)).2 fun _ _ ↦ congrFun he _
+    (congrFun (level (s _)) ⟨_, rfl⟩).symm.trans_le (System.lfp_le_of_mem fixed ⟨_, rfl⟩)⟩
 
 /-- If the system has a least fixed point, the stratified model is it. -/
 theorem model_eq_of_isLeast (valid : s.validFor Φ) {m : Environment Rel κ α}
-    (hm : IsLeast (Function.fixedPoints Φ.ico) m) : model s Φ = m := by
+    (hm : IsLeast Φ.fixedPoints m) : model s Φ = m :=
   have least := isStratumLeast_model valid
   have m_le : m ≤ model s Φ := hm.2 least.1
   -- Going up the strata, `m` and the model agree below, so the model is at most `m`.
-  have le_m (k : Strata) : ∀ X, s X = k → model s Φ X ≤ m X := by
-    induction k using WellFoundedLT.induction with
+  have le_m (X : Rel) : model s Φ X ≤ m X := by
+    induction hX : s X using WellFoundedLT.induction generalizing X with
     | _ k ih =>
-      intro X hX
-      exact least.2 m hm.1 X fun Z hZ ↦ le_antisymm (ih (s Z) (hX ▸ hZ) Z rfl) (m_le Z)
-  exact le_antisymm (fun X ↦ le_m (s X) X rfl) m_le
+      exact least.2 m hm.1 _ fun _ hZ ↦ le_antisymm (ih (s _) (hX ▸ hZ) _ rfl) (m_le _)
+  le_antisymm le_m m_le
 
 /-- For a monotone system, the stratified model is the least fixed point. -/
 theorem model_eq_lfp (valid : s.validFor Φ) [Φ.Monotone] : model s Φ = Φ.lfp :=
-  model_eq_of_isLeast valid
-    ⟨System.isFixedPt_lfp Φ, fun _ he ↦ OrderHom.lfp_le_fixed ⟨_, Φ.monotone⟩ he⟩
+  model_eq_of_isLeast valid (System.isLeast_lfp Φ)
 
 /-- The computed model is the stratified model. -/
 theorem iterateModel_eq_model [Fintype Rel] [Fintype κ] [DecidableEq α] [Finite α] :
-    iterateModel s Φ = model s Φ := by
+    iterateModel s Φ = model s Φ :=
   have same (k : Strata) : iterateStratum s Φ k = stratumModel s Φ k := by
     induction k using WellFoundedLT.induction with
     | _ k ih =>
-      unfold iterateStratum stratumModel
-      rw [WellFounded.fix_eq, WellFounded.fix_eq, System.iterateLfp_eq_lfp]
+      rw [iterateStratum_eq, stratumModel_eq, System.iterateLfp_eq_lfp]
+      -- The two recursions read the same values of the lower strata.
       congr 2
-      funext Z
-      split
-      next h => exact congrFun (ih (s Z) h) ⟨Z, rfl⟩
-      next => rfl
-  exact funext fun X ↦ congrFun (same (s X)) ⟨X, rfl⟩
+      exact funext fun _ ↦ dite_congr rfl (fun h ↦ congrFun (ih (s _) h) _) fun _ ↦ rfl
+  funext fun _ ↦ congrFun (same (s _)) ⟨_, rfl⟩
 
 end Model
 

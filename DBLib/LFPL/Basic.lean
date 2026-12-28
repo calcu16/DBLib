@@ -190,6 +190,16 @@ theorem isFixedPt_lfp [CompleteLattice α] (Φ : System Rel κ α) [Φ.Monotone]
     Function.IsFixedPt Φ.ico Φ.lfp :=
   OrderHom.isFixedPt_lfp ⟨Φ.ico, Φ.monotone⟩
 
+/-- The least fixed point lies below every fixed point. -/
+theorem lfp_le_of_mem [CompleteLattice α] {Φ : System Rel κ α} [Φ.Monotone]
+    {env : Environment Rel κ α} (h : env ∈ Φ.fixedPoints) : Φ.lfp ≤ env :=
+  OrderHom.lfp_le_fixed ⟨Φ.ico, Φ.monotone⟩ h
+
+/-- `lfp` is the least of the fixed points. -/
+theorem isLeast_lfp [CompleteLattice α] (Φ : System Rel κ α) [Φ.Monotone] :
+    IsLeast Φ.fixedPoints Φ.lfp :=
+  ⟨Φ.isFixedPt_lfp, fun _ ↦ lfp_le_of_mem⟩
+
 /-- Every finite iterate starting from `⊥` lies below the least fixed point. -/
 theorem iterate_ico_le_lfp [CompleteLattice α] (Φ : System Rel κ α)
     [Φ.Monotone] : (n : ℕ) → Φ.ico^[n] ⊥ ≤ Φ.lfp
@@ -211,8 +221,7 @@ theorem exists_iterate_ico_eq_lfp [CompleteLattice α]
   -- The value it stabilizes at is a fixed point, so it lies above the least one.
   have fixed : Φ.ico^[n] ⊥ ∈ Φ.fixedPoints :=
     (Function.iterate_succ_apply' Φ.ico n ⊥).symm.trans (stable _ n.le_succ).symm
-  have lfp_le : Φ.lfp ≤ Φ.ico^[n] ⊥ :=
-    OrderHom.lfp_le_fixed ⟨Φ.ico, Φ.monotone⟩ fixed
+  have lfp_le : Φ.lfp ≤ Φ.ico^[n] ⊥ := lfp_le_of_mem fixed
   fun m hm ↦ le_antisymm (Φ.iterate_ico_le_lfp m) (lfp_le.trans (chain hm))
 
 /-- Apply `ico` to `env` until it stops changing. Requiring `env ≤ Φ.ico env` makes the iterates
@@ -237,7 +246,7 @@ private theorem iterateFrom_eq_lfp [CompleteLattice α] [Fintype Rel] [Fintype �
     (h : env ≤ Φ.ico env) (below : env ≤ Φ.lfp) : iterateFrom Φ env h = Φ.lfp := by
   fun_induction iterateFrom Φ env h with
   | case1 env h stable =>
-    exact le_antisymm below (OrderHom.lfp_le_fixed ⟨Φ.ico, Φ.monotone⟩ stable)
+    exact le_antisymm below (lfp_le_of_mem stable)
   | case2 env h _ ih => exact ih ((Φ.monotone below).trans_eq Φ.isFixedPt_lfp.eq)
 
 /-- The computed environment is the least fixed point. -/
