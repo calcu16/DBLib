@@ -19,16 +19,18 @@ stratum `k` alone. Each stratum is required to be monotone in its own variables,
 be monotone in the lower ones, as when it negates them. The whole system then may have no least
 fixed point. Its stratified model is instead least stratum by stratum: among the fixed points
 agreeing with it below a stratum, it is the smallest on that stratum. Whenever the system has a
-least fixed point, as a monotone system does, this model is it.
+least fixed point, as a monotone system does, this model is it. The model also does not depend on
+which valid stratification with monotone strata is chosen.
 
 Key declarations:
 
 * `LFPL.Stratification.validFor`
-* `LFPL.System.restrict`
-* `LFPL.System.IsStratumLeast`
+* `LFPL.System.restrict` and `LFPL.System.monotone_restrict_of_imp`
+* `LFPL.System.IsStratumLeast` and `LFPL.System.IsStratumLeast.eq_of_refines`
 * `LFPL.Stratification.isStratumLeast_glue`
 * `LFPL.Stratification.model`, `LFPL.Stratification.isStratumLeast_model` and
   `LFPL.Stratification.model_eq_of_isLeast`
+* `LFPL.Stratification.model_eq_of_isStratumLeast` and `LFPL.Stratification.model_agree`
 * `LFPL.Stratification.iterateModel` and `LFPL.Stratification.iterateModel_eq_model`
 -/
 
@@ -105,22 +107,65 @@ theorem ico_restrict (Φ : System Rel κ α) (p : Rel → Prop) [DecidablePred p
     (Φ.restrict p outer).ico env X = (Φ X).eval (env.extend outer) :=
   Formula.eval_restrict ..
 
+/-- Any subset of a monotone set of variables is monotone, with the same values outside: if the
+restriction to `p` is monotone and `q` implies `p`, then the restriction to `q` is monotone. -/
+theorem monotone_restrict_of_imp [Preorder α] {Φ : System Rel κ α} {p q : Rel → Prop}
+    [DecidablePred p] [DecidablePred q]
+    (sub : ∀ X, q X → p X) (outer : Environment Rel κ α) [(Φ.restrict p outer).Monotone] :
+    (Φ.restrict q outer).Monotone :=
+  let widen (c : Environment {X // q X} κ α) : Environment {X // p X} κ α :=
+    fun Z ↦ c.extend outer Z.val
+  have ico (c : Environment {X // q X} κ α) (Y : {X // q X}) :
+      (Φ.restrict q outer).ico c Y =
+        (Φ.restrict p outer).ico (widen c) ⟨Y.val, sub _ Y.property⟩ :=
+    (System.ico_restrict ..).trans <| (Formula.eval_congr fun Z _ ↦
+      if h : p Z then (Environment.extend_of_pos (p := p) (widen c) _ h).symm
+      else (Environment.extend_of_neg (p := q) _ _ fun hZ ↦ h (sub _ hZ)).trans
+        (Environment.extend_of_neg (p := p) _ _ h).symm).trans
+      (System.ico_restrict Φ p outer (widen c) ⟨Y.val, _⟩).symm
+  ⟨fun a b hab Y ↦
+    have wide : widen a ≤ widen b := fun Z ↦
+      if h : q Z.val then
+        (Environment.extend_of_pos (p := q) a _ h).trans_le <|
+          (hab ⟨_, h⟩).trans_eq (Environment.extend_of_pos (p := q) b _ h).symm
+      else
+        ((Environment.extend_of_neg (p := q) a _ h).trans
+          (Environment.extend_of_neg (p := q) b _ h).symm).le
+    (ico a Y).trans_le <|
+      (System.monotone (Φ.restrict p outer) wide _).trans_eq (ico b Y).symm⟩
+
 /-- `m` is a fixed point that is least stratum by stratum: it is at most any other fixed point at
 a variable, provided the two agree on all lower strata. -/
 def IsStratumLeast [Preorder α] [LT Strata] (Φ : System Rel κ α)
     (s : Stratification Rel Strata) (m : Environment Rel κ α) : Prop :=
   m ∈ Φ.fixedPoints ∧ ∀ e ∈ Φ.fixedPoints, ∀ X, (∀ Z, s Z < s X → m Z = e Z) → m X ≤ e X
 
+/-- If every order between strata in `s` also holds in `t`, then stratum-least fixed points for
+`s` and for `t` are equal. -/
+theorem IsStratumLeast.eq_of_refines [PartialOrder α] {S T : Type _} [Preorder S]
+    [PartialOrder T] [WellFoundedLT S] [WellFoundedLT T] {Φ : System Rel κ α}
+    {s : Stratification Rel S} {t : Stratification Rel T} (refines : ∀ X Y, s X ≤ s Y → t X ≤ t Y)
+    {m n : Environment Rel κ α} (hm : Φ.IsStratumLeast s m) (hn : Φ.IsStratumLeast t n) :
+    m = n := by
+  have main (j : T) : ∀ X, t X = j → m X = n X := by
+    induction j using WellFoundedLT.induction with
+    | _ j ih =>
+      have n_le (X : Rel) (hX : t X = j) : n X ≤ m X :=
+        hn.2 m hm.1 X fun _ hZ ↦ (ih _ (hX ▸ hZ) _ rfl).symm
+      intro X hX
+      induction hk : s X using WellFoundedLT.induction generalizing X with
+      | _ k ihk =>
+        refine le_antisymm (hm.2 n hn.1 X fun Z hZ ↦ ?_) (n_le X hX)
+        rcases ((refines _ _ hZ.le).trans_eq hX).lt_or_eq with ht | ht
+        · exact ih _ ht _ rfl
+        · exact ihk _ (hk ▸ hZ) _ ht rfl
+  exact funext fun _ ↦ main _ _ rfl
+
 /-- There is at most one stratum-least fixed point over well-founded strata. -/
-theorem IsStratumLeast.unique [PartialOrder α] [LT Strata] [WellFoundedLT Strata]
+theorem IsStratumLeast.unique [PartialOrder α] [PartialOrder Strata] [WellFoundedLT Strata]
     {Φ : System Rel κ α} {s : Stratification Rel Strata} {m m' : Environment Rel κ α}
     (h : Φ.IsStratumLeast s m) (h' : Φ.IsStratumLeast s m') : m = m' :=
-  have agree (X : Rel) : m X = m' X := by
-    induction hX : s X using WellFoundedLT.induction generalizing X with
-    | _ k ih =>
-      have lower : ∀ Z, s Z < s X → m Z = m' Z := fun _ hZ ↦ ih (s _) (hX ▸ hZ) _ rfl
-      exact le_antisymm (h.2 m' h'.1 _ lower) (h'.2 m h.1 _ fun _ hZ ↦ (lower _ hZ).symm)
-  funext agree
+  h.eq_of_refines (fun _ _ le ↦ le) h'
 
 end System
 
@@ -345,6 +390,40 @@ theorem iterateModel_eq_model [Fintype Rel] [Fintype κ] [DecidableEq α] [Finit
   funext fun _ ↦ congrFun (same (s _)) ⟨_, rfl⟩
 
 end Model
+
+section Agreement
+
+variable {S T : Type _} [PartialOrder S] [PartialOrder T] [DecidableEq S] [DecidableEq T]
+variable [DecidableLT S] [DecidableLT T]
+variable {s : Stratification Rel S} {t : Stratification Rel T} {Φ : System Rel κ α}
+
+variable [WellFoundedLT S] [WellFoundedLT T]
+
+omit [DecidableEq T] [DecidableLT T] in
+/-- A stratum-least fixed point for one valid stratification is the model of any other whose
+strata are monotone. The strata of the first need not be monotone. -/
+theorem model_eq_of_isStratumLeast [∀ k outer, (Φ.restrict (s · = k) outer).Monotone]
+    (vs : s.validFor Φ) (vt : t.validFor Φ) {n : Environment Rel κ α}
+    (hn : Φ.IsStratumLeast t n) : model s Φ = n := by
+  classical
+  -- The pair of strata refines both stratifications.
+  have mono (j : S × T) (outer : Environment Rel κ α) :
+      (Φ.restrict (fun X ↦ (s X, t X) = j) outer).Monotone :=
+    System.monotone_restrict_of_imp (p := (s · = j.1)) (fun _ h ↦ congrArg Prod.fst h) outer
+  have vu : validFor (fun X ↦ (s X, t X)) Φ := fun X Y h ↦ ⟨vs X Y h, vt X Y h⟩
+  have least := isStratumLeast_model vu
+  exact (least.eq_of_refines (s := fun X ↦ (s X, t X)) (fun _ _ h ↦ (Prod.le_def.1 h).1)
+    (isStratumLeast_model vs)).symm.trans
+    (least.eq_of_refines (s := fun X ↦ (s X, t X)) (fun _ _ h ↦ (Prod.le_def.1 h).2) hn)
+
+/-- The stratified model does not depend on the stratification: any two valid stratifications with
+monotone strata give the same one. -/
+theorem model_agree [∀ k outer, (Φ.restrict (s · = k) outer).Monotone]
+    [∀ k outer, (Φ.restrict (t · = k) outer).Monotone] (vs : s.validFor Φ) (vt : t.validFor Φ) :
+    model s Φ = model t Φ :=
+  model_eq_of_isStratumLeast vs vt (isStratumLeast_model vt)
+
+end Agreement
 
 end Stratification
 
