@@ -94,6 +94,20 @@ def eval (env : Environment Rel κ α) : Formula Rel κ α → Relation κ α
 | .var X => env X
 | .op func args => func fun n ↦ eval env (args n)
 
+/-- The variables occurring in a formula. -/
+def vars : Formula Rel κ α → Set Rel
+| .var X => {X}
+| .op _ args => ⋃ n, (args n).vars
+
+/-- The value of a formula depends only on the variables occurring in it. -/
+theorem eval_congr {env env' : Environment Rel κ α} :
+    {φ : Formula Rel κ α} → (h : ∀ X ∈ φ.vars, env X = env' X) → φ.eval env = φ.eval env'
+| .var _, h => h _ rfl
+| .op _ _, h =>
+  congrArg _ (funext fun _ ↦
+    eval_congr fun _ hX ↦
+      h _ (Set.mem_iUnion.2 ⟨_, hX⟩))
+
 /-- The value of the formula is monotone in the environment. -/
 class Monotone [Preorder α] (φ : Formula Rel κ α) : Prop where
   /-- Enlarging the environment never shrinks the value of the formula. -/
