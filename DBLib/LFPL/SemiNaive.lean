@@ -16,8 +16,11 @@ idempotent, so that values such as path counts are supported.
 
 A delta of a system is a system over both copies of the variables, and a semi-naive step is one
 application of its `ico`. Starting from `0` with the delta `ico Φ 0`, the old side after `n` steps
-is the `n`th naive iterate of `Φ`. This needs no monotonicity. If `Φ` is monotone and `0` is the
-least value, then a step that leaves the old side unchanged has reached the least fixed point.
+is the `n`th naive iterate of `Φ`. The loop only relies on `IsStep`: a step preserves that the
+delta side is what `ico Φ` gains over the old side. So the delta side may be pruned of entries that
+would not change the old side. None of this needs monotonicity. If `Φ` is monotone and `0` is the
+least value, then the old side is the least fixed point once a step leaves it unchanged, or once
+the delta side is empty.
 
 The inductive relation `Formula.Delta` builds a delta of a formula node by node, and
 `System.Delta` assembles the delta of a system from those of its formulas. Every delta built this
@@ -34,8 +37,9 @@ Key declarations:
 * `LFPL.DeltaRel.Δ`
 * `LFPL.Environment.old`, `LFPL.Environment.delta` and `LFPL.Environment.withDelta`
 * `LFPL.System.IsDelta`
-* `LFPL.System.IsDelta.iterate_old` and `LFPL.System.IsDelta.iterate_old_add_delta`
-* `LFPL.System.IsDelta.iterate_old_eq_lfp`
+* `LFPL.System.IsStep`, `LFPL.System.IsDelta.isStep` and `LFPL.System.IsStep.prune`
+* `LFPL.System.IsStep.iterate_old` and `LFPL.System.IsStep.iterate_old_add_delta`
+* `LFPL.System.IsStep.iterate_old_eq_lfp` and `LFPL.System.IsStep.iterate_old_eq_lfp_of_delta`
 * `LFPL.Formula.IsDelta`, `LFPL.Formula.Delta` and `LFPL.Formula.Delta.isDelta`
 * `LFPL.System.ofDeltas`, `LFPL.System.Delta` and `LFPL.System.Delta.isDelta`
 -/
@@ -82,37 +86,81 @@ def System.IsDelta [AddCommMonoid α] (Φ : System Rel κ α) (Ψ : System (Delt
     (Ψ.ico env).old = env.old + env.delta ∧
       Φ.ico (env.old + env.delta) = Φ.ico env.old + (Ψ.ico env).delta
 
-namespace System.IsDelta
+/-- `Ψ` is a semi-naive step for `Φ`: from an environment whose delta side is what `ico Φ` gains
+over its old side, it moves the delta into the old side and preserves that property. -/
+def System.IsStep [AddCommMonoid α] (Φ : System Rel κ α) (Ψ : System (DeltaRel Rel) κ α) :
+    Prop :=
+  ∀ env : Environment (DeltaRel Rel) κ α, Φ.ico env.old = env.old + env.delta →
+    (Ψ.ico env).old = env.old + env.delta ∧
+      Φ.ico (Ψ.ico env).old = (Ψ.ico env).old + (Ψ.ico env).delta
+
+/-- Every delta of a system is a semi-naive step for it. -/
+theorem System.IsDelta.isStep [AddCommMonoid α] {Φ : System Rel κ α}
+    {Ψ : System (DeltaRel Rel) κ α} (h : Φ.IsDelta Ψ) : Φ.IsStep Ψ :=
+  fun env hEnv ↦ ⟨(h env).1,
+    (congrArg Φ.ico (h env).1).trans <| (h env).2.trans <|
+      congrArg (· + (Ψ.ico env).delta) (hEnv.trans (h env).1.symm)⟩
+
+/-- Keep the entries of the first argument that would change the second when added to it. -/
+def Operator.novel [Zero α] [Add α] [DecidableEq α] : BinaryOperator κ α :=
+  .ofFun fun d o p ↦ if o p + d p = o p then 0 else d p
+
+/-- Dropping the entries that would not change `o` leaves the sum unchanged. -/
+theorem Operator.add_novel [AddCommMonoid α] [DecidableEq α] (o d : Relation κ α) :
+    o + Operator.novel ![d, o] = o + d :=
+  funext fun p ↦ show o p + (if o p + d p = o p then 0 else d p) = o p + d p by
+    split
+    · next h => rw [add_zero, h]
+    · rfl
+
+/-- Prune each delta side of a step against the new old side. -/
+def System.prune [Zero α] [Add α] [DecidableEq α] (Ψ : System (DeltaRel Rel) κ α) :
+    System (DeltaRel Rel) κ α :=
+  Sum.elim (fun X ↦ Ψ (.inl X)) fun X ↦ .binary Operator.novel (Ψ (.inr X)) (Ψ (.inl X))
+
+/-- The delta side of a pruned step keeps what would change the new old side. -/
+theorem System.prune_delta [Zero α] [Add α] [DecidableEq α] (Ψ : System (DeltaRel Rel) κ α)
+    (env : Environment (DeltaRel Rel) κ α) (X : Rel) :
+    (Ψ.prune.ico env).delta X =
+      Operator.novel ![(Ψ.ico env).delta X, (Ψ.ico env).old X] :=
+  show (Formula.binary Operator.novel (Ψ (.inr X)) (Ψ (.inl X))).eval env = _ from
+    congrArg (Operator.novel (κ := κ) (α := α)) (funext (Fin.forall_fin_two.2 ⟨rfl, rfl⟩))
+
+/-- Pruning a step gives a step. -/
+theorem System.IsStep.prune [AddCommMonoid α] [DecidableEq α] {Φ : System Rel κ α}
+    {Ψ : System (DeltaRel Rel) κ α} (h : Φ.IsStep Ψ) : Φ.IsStep Ψ.prune :=
+  fun env hEnv ↦
+    have hSum : (Ψ.ico env).old + (Ψ.prune.ico env).delta =
+        (Ψ.ico env).old + (Ψ.ico env).delta :=
+      funext fun X ↦ (congrArg ((Ψ.ico env).old X + ·) (Ψ.prune_delta env X)).trans
+        (Operator.add_novel _ _)
+    ⟨(h env hEnv).1, (h env hEnv).2.trans hSum.symm⟩
+
+namespace System.IsStep
 
 variable [AddCommMonoid α] {Φ : System Rel κ α} {Ψ : System (DeltaRel Rel) κ α}
 
-/-- A step of the delta preserves that the delta side is what `ico Φ` gains over the old side. -/
-private theorem ico_old_step (h : Φ.IsDelta Ψ) {env : Environment (DeltaRel Rel) κ α}
-    (hEnv : Φ.ico env.old = env.old + env.delta) :
-    Φ.ico (Ψ.ico env).old = (Ψ.ico env).old + (Ψ.ico env).delta :=
-  (congrArg Φ.ico (h env).1).trans <| (h env).2.trans <|
-    congrArg (· + (Ψ.ico env).delta) (hEnv.trans (h env).1.symm)
-
 /-- Every semi-naive iterate has on its delta side what `ico Φ` gains over its old side. -/
-private theorem ico_old_iterate (h : Φ.IsDelta Ψ) :
+private theorem ico_old_iterate (h : Φ.IsStep Ψ) :
     (n : ℕ) →
       let env := Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))
       Φ.ico env.old = env.old + env.delta
 | 0 => (zero_add _).symm
 | n + 1 =>
-  Function.iterate_succ_apply' Ψ.ico n _ ▸ h.ico_old_step (ico_old_iterate h n)
+  Function.iterate_succ_apply' Ψ.ico n _ ▸ (h _ (ico_old_iterate h n)).2
 
 /-- After `n` semi-naive steps the old side is the `n`th naive iterate. -/
-theorem iterate_old (h : Φ.IsDelta Ψ) :
+theorem iterate_old (h : Φ.IsStep Ψ) :
     (n : ℕ) → (Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))).old = Φ.ico^[n] 0
 | 0 => rfl
 | n + 1 =>
   Function.iterate_succ_apply' Ψ.ico n _ ▸
   Function.iterate_succ_apply' Φ.ico n _ ▸
-  (h _).1.trans ((h.ico_old_iterate n).symm.trans (congrArg Φ.ico (iterate_old h n)))
+  ((h _ (h.ico_old_iterate n)).1.trans <|
+    (h.ico_old_iterate n).symm.trans (congrArg Φ.ico (iterate_old h n)))
 
 /-- After `n` semi-naive steps the two sides together are the next naive iterate. -/
-theorem iterate_old_add_delta (h : Φ.IsDelta Ψ) (n : ℕ) :
+theorem iterate_old_add_delta (h : Φ.IsStep Ψ) (n : ℕ) :
     let env := Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))
     env.old + env.delta = Φ.ico^[n + 1] 0 :=
   (h.ico_old_iterate n).symm.trans <|
@@ -120,7 +168,7 @@ theorem iterate_old_add_delta (h : Φ.IsDelta Ψ) (n : ℕ) :
 
 /-- Semi-naive evaluation may stop when a step leaves the old side unchanged: it is then the least
 fixed point of `Φ`. -/
-theorem iterate_old_eq_lfp [CompleteLattice α] [IsBotZeroClass α] [Φ.Monotone] (h : Φ.IsDelta Ψ)
+theorem iterate_old_eq_lfp [CompleteLattice α] [IsBotZeroClass α] [Φ.Monotone] (h : Φ.IsStep Ψ)
     {n : ℕ}
     (hStable : (Ψ.ico^[n + 1] (Environment.withDelta 0 (Φ.ico 0))).old =
       (Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))).old) :
@@ -136,7 +184,17 @@ theorem iterate_old_eq_lfp [CompleteLattice α] [IsBotZeroClass α] [Φ.Monotone
         (h.iterate_old (n + 1)).symm.trans hStable
   le_antisymm hLe (OrderHom.lfp_le_fixed ⟨Φ.ico, Φ.monotone⟩ hFixed)
 
-end System.IsDelta
+/-- Semi-naive evaluation may also stop when the delta side is empty. -/
+theorem iterate_old_eq_lfp_of_delta [CompleteLattice α] [IsBotZeroClass α] [Φ.Monotone]
+    (h : Φ.IsStep Ψ) {n : ℕ}
+    (hEmpty : (Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))).delta = 0) :
+    (Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))).old = Φ.lfp :=
+  h.iterate_old_eq_lfp <|
+    (Function.iterate_succ_apply' Ψ.ico n _).symm ▸
+      (h _ (h.ico_old_iterate n)).1.trans (hEmpty.symm ▸ add_zero _)
+
+end System.IsStep
+
 
 /-- The operator adding its two arguments, such as the union of two rules. -/
 def Operator.add [Add α] : BinaryOperator κ α := .ofFun (· + ·)
