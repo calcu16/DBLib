@@ -139,7 +139,7 @@ theorem iterate_old_eq_lfp [CompleteLattice α] [IsBotZeroClass α] [Φ.Monotone
 end System.IsDelta
 
 /-- The operator adding its two arguments, such as the union of two rules. -/
-def Operator.add [Add α] : Operator 2 κ α := fun Xs ↦ Xs 0 + Xs 1
+def Operator.add [Add α] : BinaryOperator κ α := .ofFun (· + ·)
 
 namespace Operator
 
@@ -147,14 +147,14 @@ variable [AddCommMonoid α]
 
 /-- Jointly distributing over `+` means preserving the sum of two argument tuples. -/
 private theorem apply_add_jointly (func : Operator N κ α)
-    [h : func.DistributesJointly (add : Operator 2 κ α)] (Xs Ds : Fin N → Relation κ α) :
+    [h : func.DistributesJointly (add : BinaryOperator κ α)] (Xs Ds : Fin N → Relation κ α) :
     func (Xs + Ds) = func Xs + func Ds :=
   h.distributesJointly fun n ↦ ![Xs n, Ds n]
 
 /-- Separately distributing over `+` means preserving sums in any one argument. -/
 private theorem apply_update_add (func : Operator N κ α)
-    [h : func.DistributesSeparately (add : Operator 2 κ α)] (Xs : Fin N → Relation κ α) (n : Fin N)
-    (X Y : Relation κ α) :
+    [h : func.DistributesSeparately (add : BinaryOperator κ α)] (Xs : Fin N → Relation κ α)
+    (n : Fin N) (X Y : Relation κ α) :
     func (Function.update Xs n (X + Y)) =
       func (Function.update Xs n X) + func (Function.update Xs n Y) :=
   h.distributeSeparately n Xs ![X, Y]
@@ -167,7 +167,7 @@ def deltaArgs {β : Type _} (old d new : Fin N → β) (n : Fin N) : Fin N → �
 /-- An operator that distributes separately over `+` gains from `Ds` the sum of one term for each
 argument position. -/
 private theorem apply_add_separately (func : Operator N κ α)
-    [func.DistributesSeparately (add : Operator 2 κ α)] (Xs Ds : Fin N → Relation κ α) :
+    [func.DistributesSeparately (add : BinaryOperator κ α)] (Xs Ds : Fin N → Relation κ α) :
     func (Xs + Ds) = func Xs + ∑ n, func (deltaArgs Xs Ds (Xs + Ds) n) := by
   -- Replace the first `k` arguments of `Xs` by their new values, one at a time.
   have step (k : ℕ) (hk : k ≤ N) :
@@ -285,17 +285,17 @@ inductive Delta : Formula Rel κ α → Formula (DeltaRel Rel) κ α → Prop
 | add {φ ψ δ ε} (hφ : Delta φ δ) (hψ : Delta ψ ε) : Delta (φ + ψ) (δ + ε)
 /-- An operator that distributes jointly over `+` is applied to the deltas of its arguments. -/
 | jointly {N} {func : Operator N κ α}
-    [hFunc : func.DistributesJointly (Operator.add : Operator 2 κ α)] {args δ}
+    [hFunc : func.DistributesJointly (Operator.add : BinaryOperator κ α)] {args δ}
     (h : ∀ n, Delta (args n) (δ n)) : Delta (.op func args) (.op func δ)
 /-- An operator that distributes separately over `+` has one delta term for each argument. -/
 | separately {N} {func : Operator N κ α}
-    [hFunc : func.DistributesSeparately (Operator.add : Operator 2 κ α)] {args δ}
+    [hFunc : func.DistributesSeparately (Operator.add : BinaryOperator κ α)] {args δ}
     (h : ∀ n, Delta (args n) (δ n)) :
     Delta (.op func args) (sum ((List.finRange N).map (deltaTerm func args δ)))
 /-- If `0` also annihilates the operator, the terms of arguments that gain nothing may be
 omitted: `ns` lists the positions whose terms are kept. -/
 | annihilated {N} {func : Operator N κ α}
-    [hFunc : func.DistributesSeparately (Operator.add : Operator 2 κ α)] {args δ}
+    [hFunc : func.DistributesSeparately (Operator.add : BinaryOperator κ α)] {args δ}
     (hZero : func.AnnihilatedBy 0) (h : ∀ n, Delta (args n) (δ n)) (ns : List (Fin N))
     (hNodup : ns.Nodup) (hOmit : ∀ n ∉ ns, ∀ env, (δ n).eval env = 0) :
     Delta (.op func args) (sum (ns.map (deltaTerm func args δ)))
@@ -304,7 +304,7 @@ omitted: `ns` lists the positions whose terms are kept. -/
 
 /-- The delta terms of a separately distributing operator, given deltas of its arguments. -/
 private theorem isDelta_terms {func : Operator N κ α}
-    [func.DistributesSeparately (Operator.add : Operator 2 κ α)]
+    [func.DistributesSeparately (Operator.add : BinaryOperator κ α)]
     {args : Fin N → Formula Rel κ α} {δ : Fin N → Formula (DeltaRel Rel) κ α}
     (h : ∀ n, (args n).IsDelta (δ n)) (env : Environment (DeltaRel Rel) κ α) :
     (Formula.op func args).eval (env.old + env.delta) =

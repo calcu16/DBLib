@@ -105,7 +105,7 @@ instance {func : Operator N κ α} {op : Operator M κ α}
 
 /-- An operator that distributes over joins in argument `n` is monotone in that argument. -/
 theorem Operator.DistributesAt.monotoneAt [CompleteLattice α] {func : Operator N κ α} {n : Fin N}
-    (h : func.DistributesAt (Finset.univ.sup : Operator 2 κ α) n) :
+    (h : func.DistributesAt (Finset.univ.sup : BinaryOperator κ α) n) :
     func.MonotoneAt n := fun {Xs Y} hle ↦
   have joined : Finset.univ.sup ![Xs n, Y] = Y := by simpa [Fin.univ_succ] using hle
   have split : func (Function.update Xs n Y) = _ := Eq.trans (joined.symm ▸ rfl) (h Xs ![Xs n, Y])
@@ -113,7 +113,7 @@ theorem Operator.DistributesAt.monotoneAt [CompleteLattice α] {func : Operator 
 
 /-- An operator that distributes over joins separately in each argument is monotone. -/
 instance Operator.monotone_of_distributesSeparately [CompleteLattice α] (func : Operator N κ α)
-    [h : func.DistributesSeparately (Finset.univ.sup : Operator 2 κ α)] : func.Monotone :=
+    [h : func.DistributesSeparately (Finset.univ.sup : BinaryOperator κ α)] : func.Monotone :=
   Operator.monotoneAtAll fun n ↦ (h.distributeSeparately n).monotoneAt
 
 end LFPL
