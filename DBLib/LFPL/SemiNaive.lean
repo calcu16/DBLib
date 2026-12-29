@@ -6,6 +6,7 @@ Authors: Andrew Carter
 module
 
 public import DBLib.LFPL.Basic
+public import Mathlib.Algebra.Order.IsBotOne
 
 /-!
 Semi-naive evaluation of a system. A delta reads each variable twice: its previously known value,
@@ -14,7 +15,8 @@ idempotent, so that values such as path counts are supported.
 
 A delta of a system is a system over both copies of the variables, and a semi-naive step is one
 application of its `ico`. Starting from `0` with the delta `ico Φ 0`, the old side after `n` steps
-is the `n`th naive iterate of `Φ`. This needs no monotonicity.
+is the `n`th naive iterate of `Φ`. This needs no monotonicity. If `Φ` is monotone and `0` is the
+least value, then a step that leaves the old side unchanged has reached the least fixed point.
 
 Key declarations:
 
@@ -23,6 +25,7 @@ Key declarations:
 * `LFPL.Environment.old`, `LFPL.Environment.delta` and `LFPL.Environment.withDelta`
 * `LFPL.System.IsDelta`
 * `LFPL.System.IsDelta.iterate_old` and `LFPL.System.IsDelta.iterate_old_add_delta`
+* `LFPL.System.IsDelta.iterate_old_eq_lfp`
 -/
 
 @[expose] public section
@@ -100,6 +103,24 @@ theorem iterate_old_add_delta (h : Φ.IsDelta Ψ) (n : ℕ) :
     env.old + env.delta = Φ.ico^[n + 1] 0 :=
   (h.ico_old_iterate n).symm.trans <|
     (congrArg Φ.ico (h.iterate_old n)).trans (Function.iterate_succ_apply' Φ.ico n _).symm
+
+/-- Semi-naive evaluation may stop when a step leaves the old side unchanged: it is then the least
+fixed point of `Φ`. -/
+theorem iterate_old_eq_lfp [CompleteLattice α] [IsBotZeroClass α] [Φ.Monotone] (h : Φ.IsDelta Ψ)
+    {n : ℕ}
+    (hStable : (Ψ.ico^[n + 1] (Environment.withDelta 0 (Φ.ico 0))).old =
+      (Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))).old) :
+    (Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))).old = Φ.lfp :=
+  have hZero : (0 : Environment Rel κ α) = ⊥ :=
+    le_antisymm (fun _ _ ↦ IsBotZeroClass.isBot_zero _) bot_le
+  have hLe : (Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))).old ≤ Φ.lfp :=
+    (h.iterate_old n).trans_le (hZero ▸ Φ.iterate_ico_le_lfp n)
+  have hFixed : Φ.ico (Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))).old =
+      (Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))).old :=
+    (congrArg Φ.ico (h.iterate_old n)).trans <|
+      (Function.iterate_succ_apply' Φ.ico n _).symm.trans <|
+        (h.iterate_old (n + 1)).symm.trans hStable
+  le_antisymm hLe (OrderHom.lfp_le_fixed ⟨Φ.ico, Φ.monotone⟩ hFixed)
 
 end System.IsDelta
 
