@@ -244,7 +244,7 @@ theorem distance_step2 : nonlinearDelta.ico distance1 = distance2 := by decide
 theorem distance_step3 : nonlinearDelta.ico distance2 = distance3 := by decide
 
 /-- After three semi-naive steps the old side is the least fixed point. -/
-example : (nonlinear weights).lfp = distance3.old :=
+example : (nonlinear weights).lfp = ↑distance3 :=
   have hStart : Environment.withDelta 0 ((nonlinear weights).ico 0) = distance0 := by decide
   have hSteps : nonlinearDelta.ico^[3] distance0 = distance3 :=
     show nonlinearDelta.ico (nonlinearDelta.ico
@@ -253,7 +253,8 @@ example : (nonlinear weights).lfp = distance3.old :=
   have hState : nonlinearDelta.ico^[3]
       (Environment.withDelta 0 ((nonlinear weights).ico 0)) = distance3 :=
     (congrArg _ hStart).trans hSteps
-  have hStable : (nonlinearDelta.ico distance3).old = distance3.old := by decide
+  have hStable : (nonlinearDelta.ico distance3 : Environment Unit E Dist) =
+      ↑distance3 := by decide
   have h := (nonlinear_delta weights).isDelta.isStep.iterate_old_eq_lfp (n := 3) <| by
     rw [Function.iterate_succ_apply', hState, hStable]
   (hState ▸ h).symm
@@ -298,13 +299,13 @@ theorem distance_pruned_step3 :
     (nonlinearDelta.prune Operator.novel).ico distancePruned2 = distancePruned3 := by decide
 
 /-- Pruning empties the delta after 3 steps, and the old side is the least fixed point. -/
-example : (nonlinear weights).lfp = distancePruned3.old :=
+example : (nonlinear weights).lfp = ↑distancePruned3 :=
   have hState : (nonlinearDelta.prune Operator.novel).ico^[3]
       (Environment.withDelta 0 ((nonlinear weights).ico 0)) = distancePruned3 := by
     rw [show Environment.withDelta 0 ((nonlinear weights).ico 0) = distance0 by decide]
     simp only [Function.iterate_succ_apply, Function.iterate_zero_apply, 
       distance_pruned_step1, distance_pruned_step2, distance_pruned_step3]
-  have hEmpty : distancePruned3.delta = 0 := by decide
+  have hEmpty : Δ distancePruned3 = 0 := by decide
   have hStep := (nonlinear_delta weights).isDelta.isStep.prune Operator.add_novel
   have h := hStep.iterate_old_eq_lfp_of_delta (n := 3) <| by
     rw [hState, hEmpty]
@@ -380,7 +381,7 @@ theorem count_step2 : (linearDelta edgePaths).ico count1 = count2 := by decide
 theorem count_step3 : (linearDelta edgePaths).ico count2 = count3 := by decide
 
 /-- After three semi-naive steps the old side is the least fixed point. -/
-example : (linear edgePaths).lfp = count3.old :=
+example : (linear edgePaths).lfp = ↑count3 :=
   have hStart : Environment.withDelta 0 ((linear edgePaths).ico 0) = count0 := by decide
   have hSteps : (linearDelta edgePaths).ico^[3] count0 = count3 :=
     show (linearDelta edgePaths).ico ((linearDelta edgePaths).ico
@@ -389,7 +390,8 @@ example : (linear edgePaths).lfp = count3.old :=
   have hState : (linearDelta edgePaths).ico^[3]
       (Environment.withDelta 0 ((linear edgePaths).ico 0)) = count3 :=
     (congrArg _ hStart).trans hSteps
-  have hStable : ((linearDelta edgePaths).ico count3).old = count3.old := by decide
+  have hStable : ((linearDelta edgePaths).ico count3 : Environment Unit E ShortestPaths) =
+      ↑count3 := by decide
   have h := (linear_delta edgePaths).isDelta.isStep.iterate_old_eq_lfp (n := 3) <| by
     rw [Function.iterate_succ_apply', hState, hStable]
   (hState ▸ h).symm
@@ -434,13 +436,13 @@ theorem count_pruned_step3 :
     ((linearDelta edgePaths).prune Operator.novel).ico countPruned2 = countPruned3 := by decide
 
 /-- Pruning empties the delta after 3 steps, and the old side is the least fixed point. -/
-example : (linear edgePaths).lfp = countPruned3.old :=
+example : (linear edgePaths).lfp = ↑countPruned3 :=
   have hState : ((linearDelta edgePaths).prune Operator.novel).ico^[3]
       (Environment.withDelta 0 ((linear edgePaths).ico 0)) = countPruned3 := by
     rw [show Environment.withDelta 0 ((linear edgePaths).ico 0) = count0 by decide]
     simp only [Function.iterate_succ_apply, Function.iterate_zero_apply, 
       count_pruned_step1, count_pruned_step2, count_pruned_step3]
-  have hEmpty : countPruned3.delta = 0 := by decide
+  have hEmpty : Δ countPruned3 = 0 := by decide
   have hStep := (linear_delta edgePaths).isDelta.isStep.prune Operator.add_novel
   have h := hStep.iterate_old_eq_lfp_of_delta (n := 3) <| by
     rw [hState, hEmpty]

@@ -38,8 +38,8 @@ with the same value may be substituted for a delta.
 Key declarations:
 
 * `LFPL.DeltaRel`
-* `LFPL.DeltaRel.Δ` and `LFPL.DeltaRel.elim`
-* `LFPL.Environment.old`, `LFPL.Environment.delta` and `LFPL.Environment.withDelta`
+* `LFPL.HasDelta` and `LFPL.DeltaRel.elim`
+* `LFPL.Environment.old` and `LFPL.Environment.withDelta`
 * `LFPL.System.IsDelta`
 * `LFPL.System.IsStep`, `LFPL.System.IsStep.invariant`, `LFPL.System.IsDelta.isStep` and
   `LFPL.System.IsStep.prune`
@@ -63,9 +63,6 @@ namespace DeltaRel
 `↑X` be written where a `DeltaRel` is expected. -/
 scoped instance {Rel : Type _} : Coe Rel (DeltaRel Rel) := ⟨Sum.inl⟩
 
-/-- The delta side of a variable. -/
-abbrev Δ {Rel : Type _} (X : Rel) : DeltaRel Rel := Sum.inr X
-
 /-- Define something on each side of the delta variables: `old X` at `↑X`, and `delta X` at
 `Δ X`. -/
 abbrev elim {Rel : Type _} {β : Sort _} (old delta : Rel → β) : DeltaRel Rel → β :=
@@ -75,15 +72,31 @@ end DeltaRel
 
 open DeltaRel
 
+/-- Taking the delta side of something defined over the delta variables, or the delta variable
+of a variable. -/
+class HasDelta (A : Type _) (B : outParam (Type _)) where
+  /-- The delta side. -/
+  Δ : A → B
+
+export HasDelta (Δ)
+
+/-- The delta side of a variable. -/
+instance (priority := low) {Rel : Type _} : HasDelta Rel (DeltaRel Rel) := ⟨Sum.inr⟩
+
 variable {Rel : Type _} {κ : Type _} {α : Type _}
 
+/-- The delta side of an environment: the values read by each `Δ X`. -/
+instance : HasDelta (Environment (DeltaRel Rel) κ α) (Environment Rel κ α) :=
+  ⟨fun env X ↦ env (.inr X)⟩
+
 /-- The old side of an environment: the values read by each `↑X`. -/
-abbrev Environment.old (env : Environment (DeltaRel Rel) κ α) : Environment Rel κ α :=
+@[coe] abbrev Environment.old (env : Environment (DeltaRel Rel) κ α) : Environment Rel κ α :=
   fun X ↦ env (.inl X)
 
-/-- The delta side of an environment: the values read by each `Δ X`. -/
-abbrev Environment.delta (env : Environment (DeltaRel Rel) κ α) : Environment Rel κ α :=
-  fun X ↦ env (.inr X)
+/-- The old side of an environment, so that `↑env` can be written where an environment over `Rel`
+is expected. -/
+scoped instance : Coe (Environment (DeltaRel Rel) κ α) (Environment Rel κ α) :=
+  ⟨Environment.old⟩
 
 /-- The environment for a delta: `↑X` reads `e X`, and `Δ X` reads `d X`. -/
 abbrev Environment.withDelta (e d : Environment Rel κ α) : Environment (DeltaRel Rel) κ α :=
@@ -94,29 +107,29 @@ leaves on the delta side what `ico Φ` gains from it. -/
 def System.IsDelta [AddCommMonoid α] (Φ : System Rel κ α) (Ψ : System (DeltaRel Rel) κ α) :
     Prop :=
   ∀ env : Environment (DeltaRel Rel) κ α,
-    (Ψ.ico env).old = env.old + env.delta ∧
-      Φ.ico env.old + (Ψ.ico env).delta = Φ.ico (env.old + env.delta)
+    ↑(Ψ.ico env) = ↑env + Δ env ∧
+      Φ.ico ↑env + Δ (Ψ.ico env) = Φ.ico (↑env + Δ env)
 
 /-- `Ψ` is a semi-naive step for `Φ`: from an environment whose two sides sum to `ico Φ` of its old
 side, it produces the next two naive iterates from that old side. -/
 def System.IsStep [AddCommMonoid α] (Φ : System Rel κ α) (Ψ : System (DeltaRel Rel) κ α) :
     Prop :=
-  ∀ env : Environment (DeltaRel Rel) κ α, env.old + env.delta = Φ.ico env.old →
-    (Ψ.ico env).old = Φ.ico env.old ∧
-      (Ψ.ico env).old + (Ψ.ico env).delta = Φ.ico^[2] env.old
+  ∀ env : Environment (DeltaRel Rel) κ α, ↑env + Δ env = Φ.ico ↑env →
+    ↑(Ψ.ico env) = Φ.ico ↑env ∧
+      ↑(Ψ.ico env) + Δ (Ψ.ico env) = Φ.ico^[2] ↑env
 
 /-- A step preserves that the two sides sum to `ico Φ` of the old side. -/
 theorem System.IsStep.invariant [AddCommMonoid α] {Φ : System Rel κ α}
     {Ψ : System (DeltaRel Rel) κ α} (h : Φ.IsStep Ψ) {env : Environment (DeltaRel Rel) κ α}
-    (hEnv : env.old + env.delta = Φ.ico env.old) :
-    (Ψ.ico env).old + (Ψ.ico env).delta = Φ.ico (Ψ.ico env).old :=
+    (hEnv : ↑env + Δ env = Φ.ico ↑env) :
+    ↑(Ψ.ico env) + Δ (Ψ.ico env) = Φ.ico ↑(Ψ.ico env) :=
   (h env hEnv).2.trans (congrArg Φ.ico (h env hEnv).1).symm
 
 /-- Every delta of a system is a semi-naive step for it. -/
 theorem System.IsDelta.isStep [AddCommMonoid α] {Φ : System Rel κ α}
     {Ψ : System (DeltaRel Rel) κ α} (h : Φ.IsDelta Ψ) : Φ.IsStep Ψ :=
   fun env hEnv ↦ ⟨(h env).1.trans hEnv,
-    (congrArg (· + (Ψ.ico env).delta) ((h env).1.trans hEnv)).trans <|
+    (congrArg (· + Δ (Ψ.ico env)) ((h env).1.trans hEnv)).trans <|
       (h env).2.trans (congrArg Φ.ico hEnv)⟩
 
 /-- Keep the entries of the first argument that would change the second when added to it. -/
@@ -151,7 +164,7 @@ def System.prune [Add α] (sub : BinaryOperator κ α) (Ψ : System (DeltaRel Re
 /-- The delta side of a pruned step subtracts the new old side from the delta. -/
 theorem System.prune_delta [Add α] (sub : BinaryOperator κ α) (Ψ : System (DeltaRel Rel) κ α)
     (env : Environment (DeltaRel Rel) κ α) (X : Rel) :
-    ((Ψ.prune sub).ico env).delta X = sub ![(Ψ.ico env).delta X, (Ψ.ico env).old X] :=
+    Δ ((Ψ.prune sub).ico env) X = sub ![Ψ.ico env (Δ X), Ψ.ico env ↑X] :=
   show (Formula.binary sub (Ψ (.inr X)) (Ψ (.inl X))).eval env = _ from
     congrArg sub (funext (Fin.forall_fin_two.2 ⟨rfl, rfl⟩))
 
@@ -160,9 +173,9 @@ theorem System.IsStep.prune [AddCommMonoid α] {Φ : System Rel κ α}
     {Ψ : System (DeltaRel Rel) κ α} (h : Φ.IsStep Ψ) {sub : BinaryOperator κ α}
     (hSub : ∀ o d : Relation κ α, o + sub ![d, o] = o + d) : Φ.IsStep (Ψ.prune sub) :=
   fun env hEnv ↦
-    have hSum : (Ψ.ico env).old + ((Ψ.prune sub).ico env).delta =
-        (Ψ.ico env).old + (Ψ.ico env).delta :=
-      funext fun X ↦ (congrArg ((Ψ.ico env).old X + ·) (Ψ.prune_delta sub env X)).trans
+    have hSum : ↑(Ψ.ico env) + Δ ((Ψ.prune sub).ico env) =
+        ↑(Ψ.ico env) + Δ (Ψ.ico env) :=
+      funext fun X ↦ (congrArg (Ψ.ico env ↑X + ·) (Ψ.prune_delta sub env X)).trans
         (hSub _ _)
     ⟨(h env hEnv).1, hSum.trans (h env hEnv).2⟩
 
@@ -174,14 +187,14 @@ variable [AddCommMonoid α] {Φ : System Rel κ α} {Ψ : System (DeltaRel Rel) 
 private theorem old_add_delta_iterate (h : Φ.IsStep Ψ) :
     (n : ℕ) →
       let env := Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))
-      env.old + env.delta = Φ.ico env.old
+      ↑env + Δ env = Φ.ico ↑env
 | 0 => zero_add _
 | n + 1 =>
   Function.iterate_succ_apply' Ψ.ico n _ ▸ h.invariant (old_add_delta_iterate h n)
 
 /-- After `n` semi-naive steps the old side is the `n`th naive iterate. -/
 theorem iterate_old (h : Φ.IsStep Ψ) :
-    (n : ℕ) → (Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))).old = Φ.ico^[n] 0
+    (n : ℕ) → ↑(Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))) = Φ.ico^[n] 0
 | 0 => rfl
 | n + 1 =>
   Function.iterate_succ_apply' Ψ.ico n _ ▸
@@ -191,16 +204,16 @@ theorem iterate_old (h : Φ.IsStep Ψ) :
 /-- After `n` semi-naive steps the two sides together are the next naive iterate. -/
 theorem iterate_old_add_delta (h : Φ.IsStep Ψ) (n : ℕ) :
     let env := Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))
-    env.old + env.delta = Φ.ico^[n + 1] 0 :=
+    ↑env + Δ env = Φ.ico^[n + 1] 0 :=
   (h.old_add_delta_iterate n).trans <|
     (congrArg Φ.ico (h.iterate_old n)).trans (Function.iterate_succ_apply' Φ.ico n _).symm
 
 /-- An old side reached by semi-naive evaluation that `ico Φ` fixes is the least fixed point. -/
 private theorem iterate_old_eq_lfp_of_fixed [CompleteLattice α] [IsBotZeroClass α] [Φ.Monotone]
     (h : Φ.IsStep Ψ) {n : ℕ}
-    (hFixed : Φ.ico (Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))).old =
-      (Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))).old) :
-    (Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))).old = Φ.lfp :=
+    (hFixed : Φ.ico ↑(Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))) =
+      ↑(Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0)))) :
+    ↑(Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))) = Φ.lfp :=
   have hZero : (0 : Environment Rel κ α) = ⊥ :=
     le_antisymm (fun _ _ ↦ IsBotZeroClass.isBot_zero _) bot_le
   le_antisymm ((h.iterate_old n).trans_le (hZero ▸ Φ.iterate_ico_le_lfp n))
@@ -210,17 +223,17 @@ private theorem iterate_old_eq_lfp_of_fixed [CompleteLattice α] [IsBotZeroClass
 fixed point of `Φ`. -/
 theorem iterate_old_eq_lfp [CompleteLattice α] [IsBotZeroClass α] [Φ.Monotone] (h : Φ.IsStep Ψ)
     {n : ℕ}
-    (hStable : (Ψ.ico^[n + 1] (Environment.withDelta 0 (Φ.ico 0))).old =
-      (Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))).old) :
-    (Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))).old = Φ.lfp :=
+    (hStable : (Ψ.ico^[n + 1] (Environment.withDelta 0 (Φ.ico 0)) : Environment Rel κ α) =
+      ↑(Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0)))) :
+    ↑(Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))) = Φ.lfp :=
   h.iterate_old_eq_lfp_of_fixed <| (h _ (h.old_add_delta_iterate n)).1.symm.trans <|
     (congrArg Environment.old (Function.iterate_succ_apply' Ψ.ico n _)).symm.trans hStable
 
 /-- Semi-naive evaluation may also stop when the delta side is empty. -/
 theorem iterate_old_eq_lfp_of_delta [CompleteLattice α] [IsBotZeroClass α] [Φ.Monotone]
     (h : Φ.IsStep Ψ) {n : ℕ}
-    (hEmpty : (Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))).delta = 0) :
-    (Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))).old = Φ.lfp :=
+    (hEmpty : Δ (Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))) = 0) :
+    ↑(Ψ.ico^[n] (Environment.withDelta 0 (Φ.ico 0))) = Φ.lfp :=
   h.iterate_old_eq_lfp_of_fixed <|
     (h.old_add_delta_iterate n).symm.trans (hEmpty.symm ▸ add_zero _)
 
@@ -330,12 +343,12 @@ def toNew [Add α] (φ : Formula Rel κ α) : Formula (DeltaRel Rel) κ α :=
 
 /-- `toOld` evaluates `φ` on the old side. -/
 theorem eval_toOld (φ : Formula Rel κ α) (env : Environment (DeltaRel Rel) κ α) :
-    φ.toOld.eval env = φ.eval env.old :=
+    φ.toOld.eval env = φ.eval ↑env :=
   eval_subst ..
 
 /-- `toNew` evaluates `φ` at the old side plus the delta side. -/
 theorem eval_toNew [Add α] (φ : Formula Rel κ α) (env : Environment (DeltaRel Rel) κ α) :
-    φ.toNew.eval env = φ.eval (env.old + env.delta) :=
+    φ.toNew.eval env = φ.eval (↑env + Δ env) :=
   eval_subst ..
 
 /-- The sum of a list of formulas. -/
@@ -346,7 +359,7 @@ def sum [Zero α] [Add α] : List (Formula Rel κ α) → Formula Rel κ α
 
 /-- A sum of formulas evaluates to the sum of their values. -/
 theorem eval_sum [AddCommMonoid α] (env : Environment Rel κ α) :
-    (l : List (Formula Rel κ α)) → (sum l).eval env = (l.map (eval env)).sum
+    (l : List (Formula Rel κ α)) → (sum l).eval env = (l.map (·.eval env)).sum
 | [] => rfl
 | [_] => (add_zero _).symm
 | _ :: ψ :: l => congrArg _ (eval_sum env (ψ :: l))
@@ -362,7 +375,7 @@ variable [AddCommMonoid α]
 /-- `ψ` is a delta of `φ`: it computes what `φ` gains when the delta is added to the old side. -/
 def IsDelta (φ : Formula Rel κ α) (ψ : Formula (DeltaRel Rel) κ α) : Prop :=
   ∀ env : Environment (DeltaRel Rel) κ α,
-    φ.eval (env.old + env.delta) = φ.eval env.old + ψ.eval env
+    φ.eval (↑env + Δ env) = φ.eval ↑env + ψ.eval env
 
 /-- The rules for building a delta `ψ` of a formula `φ`. -/
 inductive Delta : Formula Rel κ α → Formula (DeltaRel Rel) κ α → Prop
@@ -396,16 +409,17 @@ private theorem isDelta_terms {func : Operator N κ α}
     [func.DistributesSeparately (Operator.add : BinaryOperator κ α)]
     {args : Fin N → Formula Rel κ α} {δ : Fin N → Formula (DeltaRel Rel) κ α}
     (h : ∀ n, (args n).IsDelta (δ n)) (env : Environment (DeltaRel Rel) κ α) :
-    (Formula.op func args).eval (env.old + env.delta) =
-      (Formula.op func args).eval env.old + ∑ n, (deltaTerm func args δ n).eval env := by
-  have hNew : (fun m ↦ (args m).eval (env.old + env.delta)) =
-      (fun m ↦ (args m).eval env.old) + fun m ↦ (δ m).eval env :=
+    (Formula.op func args).eval (↑env + Δ env) =
+      (Formula.op func args).eval ↑env + ∑ n, (deltaTerm func args δ n).eval env := by
+  have hNew : (fun m ↦ (args m).eval (↑env + Δ env)) =
+      (fun m ↦ (args m).eval ↑env) + fun m ↦ (δ m).eval env :=
     funext fun m ↦ h m env
   have hTerm (n : Fin N) : (deltaTerm func args δ n).eval env =
-      func (Operator.deltaArgs (fun m ↦ (args m).eval env.old) (fun m ↦ (δ m).eval env)
-        ((fun m ↦ (args m).eval env.old) + fun m ↦ (δ m).eval env) n) :=
+      func (Operator.deltaArgs (fun m ↦ (args m).eval ↑env) (fun m ↦ (δ m).eval env)
+        ((fun m ↦ (args m).eval ↑env) + fun m ↦ (δ m).eval env) n) :=
     congrArg func <| funext fun m ↦ by
-      simp only [Operator.deltaArgs, apply_ite (eval env), eval_toOld, eval_toNew, ← hNew]
+      simp only [Operator.deltaArgs, apply_ite (fun φ : Formula (DeltaRel Rel) κ α ↦ φ.eval env),
+        eval_toOld, eval_toNew, ← hNew]
   simp only [eval, hNew, hTerm, Operator.apply_add_separately]
 
 /-- Every delta built by the rules computes what its formula gains. -/
